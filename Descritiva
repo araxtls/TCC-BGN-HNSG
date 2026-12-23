@@ -1,0 +1,151 @@
+install.packages("janitor")
+install.packages("Hmisc")
+install.packages("gtsummary")
+install.packages("readxl")
+library(janitor)
+library(lubridate)
+library(ggplot2)
+library(Hmisc)
+library(gtsummary)
+library(tidyverse)
+library(readxl)
+
+## LIMPANDO A BASE DE DADOS
+getwd()
+setwd("/Users/rafaellatoledoaranha/Desktop/")
+
+list.files()
+
+df_raw <- read_xlsx("dados_bgn.xlsx")
+header <- as.character(df_raw[1, ])
+df <- df_raw[-c(1,2), ]
+colnames(df_raw) <- header 
+
+glimpse(df_raw)
+
+df_raw <- df_raw %>%
+  mutate(
+    idade = as.numeric(Idade),
+    charlson = as.numeric(charlson),
+    sofa_bacteremia = as.numeric(sofa),
+    pitt = as.numeric(pitt),
+    obito_7d = ifelse(obito7d == "S", 1, 0),
+    obito_30d = ifelse(obito30d == "S", 1, 0)
+  ) ## padronizando as variaveis do novo data frame
+
+
+## ANALISE DESCRITIVA
+summary(df_raw %>%
+          select(Idade, charlson, sofa, pitt))
+
+table(df_raw$sexo)
+prop.table(table(df_raw$sexo))
+
+ggplot(df_raw, aes(x = Idade)) +
+  geom_histogram(bin() = 20) +
+  labs(title = "Distribuição da Idade",
+       x = "Idade",
+       y = "Frequência")
+
+ggplot(df_comunitaria, aes(x = sexo)) +
+  geom_bar() +
+  labs(title = "Distribuição por Sexo",
+       x = "Sexo", y = "Frequência")
+
+df_comunitaria %>%
+  pivot_longer(cols = c(charlson, sofa_bacteremia, pitt),
+               names_to = "variavel",
+               values_to = "valor") %>%
+  ggplot(aes(x = variavel, y = valor)) +
+  geom_boxplot() +
+  labs(title = "Distribuição dos Escores Clínicos",
+       x = "Variável", y = "Valor")
+
+
+## Comorbidades
+porcentagem_comorbidades = df_comunitaria %>%
+  tabyl(quais_comorbidades)
+porcentagem_comorbidades
+
+df_comunitaria <- df_comunitaria %>%
+  mutate(
+    quais_comorbidades = quais_comorbidades %>%
+      str_trim() %>%
+      str_squish() %>%
+      str_to_lower()
+  )
+
+## Setor onde ocorreu a bacteremia
+porcentagem_setor = df_comunitaria %>%
+  tabyl(setor_bacteremia)
+porcentagem_setor
+
+df_comunitaria %>%
+  count(setor_bacteremia) %>%
+  ggplot(aes(x = reorder(setor_bacteremia, n), y = n)) +
+  geom_col() +
+  coord_flip() +
+  labs(title = "Setor de ocorrência da bacteremia",
+       x = "Setor", y = "Frequência")
+
+## Adequação antibiótica
+porcentagem_atb_adequado = df_comunitaria %>% 
+  tabyl(adequado_sim_nao)
+porcentagem_atb_adequado
+
+# Tabela completa estilo artigo
+tabela = tbl_summary(df_comunitaria %>%
+              select(sexo, idade, charlson, sofa_bacteremia, pitt, setor_bacteremia,
+                     obito_7d, obito_30d))
+tabela
+write.csv(as.data.frame(tabela),
+          "resumo_comunitarios.csv", row.names = FALSE)
+
+
+# 🟦 6. Correlações entre variáveis contínuas ----
+
+vars_continuas <- df_com %>% 
+  select(idade, charlson, sofa_bacteremia, pitt) %>% 
+  mutate(across(everything(), as.numeric))
+
+# Matriz de Spearman
+corr <- rcorr(as.matrix(vars_continuas), type = "spearman")
+
+corr$r  # valores de correlação
+corr$P  # p-valores
+
+# Heatmap básico
+corr_df <- as.data.frame(corr$r)
+corr_df
+
+# ggplot versão heatmap
+library(reshape2)
+melted <- melt(corr$r)
+
+ggplot(melted, aes(Var1, Var2, fill = value)) +
+  geom_tile() +
+  geom_text(aes(label = round(value, 2))) +
+  scale_fill_gradient2(low = "blue", mid = "white", high = "red") +
+  theme_minimal() +
+  labs(title = "Matriz de Correlação (Spearman)",
+       x = "", y = "")
+
+# 🟦 7. Associações entre variáveis categóricas ----
+
+## Adequação antibiótica x Óbito 30d
+tab1 <- table(df_com$adequado_sim_nao, df_com$obito_30d)
+chisq.test(tab1)
+
+## Setor x Óbito
+tab2 <- table(df_com$setor_bacteremia, df_com$obito_30d)
+chisq.test(tab2)
+
+## Infecto consultado x descalonamento
+tab3 <- table(df_com$pedido_de_consulta_infecto, df_com$descalonou_sim_não)
+chisq.test(tab3)
+
+# 🟦 8. Comparações entre grupos (ex: SOFA em sobreviventes vs óbito) ----
+
+wilcox.test(sofa_bacteremia ~ obito_30d, data = df_com)
+wilcox.test(charlson ~ obito_30d, data = df_com)
+wilcox.test(idade ~ obito_30d, data = df_com)
