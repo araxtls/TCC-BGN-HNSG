@@ -1,0 +1,444 @@
+library(readxl)
+library(tidyverse)
+library(tidyr)
+library(lubridate)
+library(janitor)
+library(skimr)
+library(ggplot2)
+library(gtsummary)
+library(UpSetR)
+library(eulerr)
+library(gt)
+
+setwd("/Users/rafaellatoledoaranha/Desktop")
+df_comunitaria <- read_excel("dados_bgn.xlsx")
+table(df_comunitaria$origem_bacteremia)
+
+df_comunitaria = df_comunitaria %>% ## ajustes basicos
+  rename(
+    idade = Idade,
+    neurologico = neurológico,
+    imunossupressao = Imunosupressão
+  )
+
+df_comunitaria <- df_comunitaria %>% ## selecionando variaveis microbiologicas
+  mutate(
+    agente = case_when(
+      !is.na(agente1) & agente1 != "NA" ~ agente1,
+      !is.na(agente1) & agente2 != "NA" ~ agente2,
+      TRUE ~ NA_character_
+    )
+  ) %>%
+  mutate(
+    resistencia = case_when (
+      !is.na(resistencia2) & resistencia2 != "NA" ~ resistencia2,
+      !is.na(resistencia1) & resistencia1 != "NA" ~ resistencia1,
+      TRUE ~ NA_character_
+    )
+  ) %>%
+  mutate(
+    ferm_naoferm = case_when (
+      !is.na(ferm_naoferm2) & ferm_naoferm2 != "NA" ~ ferm_naoferm2,
+      !is.na(ferm_naoferm1) & ferm_naoferm1 != "NA" ~ ferm_naoferm1,
+      TRUE ~ NA_character_
+    )
+  ) 
+df_comunitaria$resistencia
+
+## 4. ANALISE DE DESFECHOS
+ggplot(df_comunitaria, aes(obito30d, sofa)) +
+  geom_boxplot(outlier.shape = NA, fill = "#c6dbef") +
+  geom_jitter(width = 0.15, alpha = 0.4) +
+  labs(x = "Death within 30 days", y = "SOFA score")
+
+ggplot(df_comunitaria, aes(obito30d, charlson)) +
+  geom_boxplot(outlier.shape = NA, fill = "#c6dbef") +
+  geom_jitter(width = 0.15, alpha = 0.4) +
+  labs(x = "Death within 30 days", y = "Charlson score")
+
+ggplot(df_comunitaria, aes(obito30d, pitt)) +
+  geom_boxplot(outlier.shape = NA, fill = "#c6dbef") +
+  geom_jitter(width = 0.15, alpha = 0.4) +
+  labs(x = "Death within 30 days", y = "Pitt score")
+
+ggplot(df_comunitaria, aes(obito30d, idade)) +
+  geom_boxplot(outlier.shape = NA, fill = "#c6dbef") +
+  geom_jitter(width = 0.15, alpha = 0.4) +
+  labs(x = "Death within 30 days", y = "Idade")
+
+df_comunitaria$obito30d
+
+df_plot <- df_comunitaria %>%
+  count(agente, obito30d) %>%
+  group_by(agente) %>%
+  mutate(p = n / sum(n)) %>%
+  filter(obito30d == "Sim")
+
+max_p <- max(df_plot$p, na.rm = TRUE)
+
+ggplot(df_plot, aes(p, reorder(agente, p))) +
+  geom_point(size = 3) +
+  scale_x_continuous(
+    labels = scales::percent,
+    limits = c(0, max_p * 1.2)
+  ) +
+  labs(x = "Óbito em 30 dias (%)", y = NULL) +
+  theme_minimal(base_size = 13)
+
+ggplot(df_plot, aes(p, reorder(agente, p))) +
+  geom_segment(aes(x = 0, xend = p, yend = agente),
+               linewidth = 0.8, color = "grey70") +
+  geom_point(size = 3) +
+  scale_x_continuous(labels = scales::percent) +
+  labs(x = "Óbito em 30 dias (%)", y = NULL) +
+  theme_minimal(base_size = 13)
+
+ggplot(df_plot, aes(agente, "Óbito", fill = p)) +
+  geom_tile(color = "white") +
+  scale_fill_gradient(labels = scales::percent) +
+  labs(x = NULL, y = NULL, fill = "%") +
+  theme_minimal(base_size = 13)
+
+ggplot(df_comunitaria, aes(uti, sofa)) +
+  geom_boxplot(outlier.shape = NA, fill = "#c6dbef") +
+  geom_jitter(width = 0.15, alpha = 0.4) +
+  labs(x = "ICU admission", y = "SOFA score")
+
+ggplot(df_comunitaria, aes(uti, pitt)) +
+  geom_boxplot(outlier.shape = NA, fill = "#c6dbef") +
+  geom_jitter(width = 0.15, alpha = 0.4) +
+  labs(x = "ICU admission", y = "Pitt score")
+
+ggplot(df_comunitaria, aes(uti, charlson)) +
+  geom_boxplot(outlier.shape = NA, fill = "#c6dbef") +
+  geom_jitter(width = 0.15, alpha = 0.4) +
+  labs(x = "ICU admission", y = "Charlson score")
+
+casos_ano <- df_comunitaria %>%
+  mutate(ano = floor_date(data_bacteremia, "year")) %>%
+  count(ano)
+ggplot(casos_ano, aes(ano, n)) +
+  geom_line() +
+  geom_point() +
+  labs(
+    x = "Ano",
+    y = "Número de casos",
+    title = "Distribuição Temporal dos Casos Comunitários de Bacteremia"
+  ) +
+  theme_minimal()
+
+res_ano <- df_comunitaria %>%
+  filter(resistencia %in% c("ESBL", "Amp C")) %>%
+  mutate(ano = floor_date(data_bacteremia, "year")) %>%
+  count(ano, resistencia)
+ggplot(res_ano, aes(ano, n, color = resistencia)) +
+  geom_line() +
+  geom_point() +
+  labs(
+    x = "Ano",
+    y = "Número de casos",
+    color = "Mecanismo",
+    title = "Evolução Temporal dos Mecanismos de Resistência"
+  ) +
+  theme_minimal()
+
+obito_ano <- df_comunitaria %>%
+  mutate(
+    ano = floor_date(data_bacteremia, "year"),
+    obito30d = obito30d == "Sim"
+  ) %>%
+  group_by(ano) %>%
+  summarise(
+    perc_obito = mean(obito30d) * 100,
+    .groups = "drop"
+  )
+ggplot(obito_ano, aes(ano, perc_obito)) +
+  geom_line() +
+  geom_point() +
+  scale_y_continuous(labels = scales::percent_format(scale = 1)) +
+  labs(
+    x = "Ano",
+    y = "Óbito em 30 dias (%)",
+    title = "Evolução temporal do óbito em 30 dias"
+  ) +
+  theme_minimal()
+
+cipro_ano <- df_comunitaria %>%
+  filter(!is.na(ciprofloxacino)) %>%
+  mutate(
+    ano = floor_date(data_bacteremia, "year"),
+    cipro_R = ciprofloxacino == "R"
+  ) %>%
+  group_by(ano) %>%
+  summarise(
+    perc_R = mean(cipro_R) * 100,
+    .groups = "drop"
+  )
+ggplot(cipro_ano, aes(ano, perc_R)) +
+  geom_line() +
+  geom_point() +
+  scale_y_continuous(labels = scales::percent_format(scale = 1)) +
+  labs(
+    x = "Ano",
+    y = "% resistentes",
+    title = "Evolução temporal da resistência à ciprofloxacina"
+  ) +
+  theme_minimal()
+
+pipetazo_ano <- df_comunitaria %>%
+  filter(!is.na(bl_piperacilina_tazobactan)) %>%
+  mutate(
+    ano = floor_date(data_bacteremia, "year"),
+    pipetazo_R = bl_piperacilina_tazobactan == "R"
+  ) %>%
+  group_by(ano) %>%
+  summarise(
+    perc_R = mean(pipetazo_R) * 100,
+    .groups = "drop"
+  )
+ggplot(pipetazo_ano, aes(ano, perc_R)) +
+  geom_line() +
+  geom_point() +
+  scale_y_continuous(labels = scales::percent_format(scale = 1)) +
+  labs(
+    x = "Ano",
+    y = "% resistentes",
+    title = "Evolução temporal da resistência à pipetazo"
+  ) +
+  theme_minimal()
+
+cefepime_ano <- df_comunitaria %>%
+  filter(!is.na(bl_cefepime)) %>%
+  mutate(
+    ano = floor_date(data_bacteremia, "year"),
+    cefep_R = bl_cefepime == "R"
+  ) %>%
+  group_by(ano) %>%
+  summarise(
+    perc_R = mean(cefep_R) * 100,
+    .groups = "drop"
+  )
+ggplot(cefepime_ano, aes(ano, perc_R)) +
+  geom_line() +
+  geom_point() +
+  scale_y_continuous(labels = scales::percent_format(scale = 1)) +
+  labs(
+    x = "Ano",
+    y = "% resistentes",
+    title = "Evolução temporal da resistência à cefepime"
+  ) +
+  theme_minimal()
+
+amica_ano <- df_comunitaria %>%
+  filter(!is.na(amicacina)) %>%
+  mutate(
+    ano = floor_date(data_bacteremia, "year"),
+    amica_R = amicacina == "R"
+  ) %>%
+  group_by(ano) %>%
+  summarise(
+    perc_R = mean(amica_R) * 100,
+    .groups = "drop"
+  )
+ggplot(amica_ano, aes(ano, perc_R)) +
+  geom_line() +
+  geom_point() +
+  scale_y_continuous(labels = scales::percent_format(scale = 1)) +
+  labs(
+    x = "Ano",
+    y = "% resistentes",
+    title = "Evolução temporal da resistência à amicacina"
+  ) +
+  theme_minimal()
+
+df_comunitaria <- df_comunitaria %>%
+  mutate(
+    agente_cat = case_when(
+      agente == "E.coli" ~ "E.coli",
+      agente == "K.pneumoniae" ~ "K. pneumoniae",
+      TRUE ~ "Outros"
+    )
+  )
+table(df_comunitaria$agente_cat)
+
+df_comunitaria <- df_comunitaria %>%
+  mutate(
+    resistencia_bin = case_when(
+      resistencia1 %in% c("ESBL", "AmpC", "acineto") ~ 1,  # 1 = Resistente
+      TRUE ~ 0                                            # 0 = Não resistente
+    )
+  )
+
+df_comunitaria$resistencia_bin
+
+df_comunitaria <- df_comunitaria %>%
+  mutate(
+    obito30d_bin = if_else(obito30d %in% c("Sim", 1), 1, 0),
+    drc_bin = if_else(drc %in% c("Não dialítico", 1), 1, 0),
+    dialise_bin = if_else(diálise_durante_internamento %in% c("Sim", 1), 1, 0),
+    atb_empirico_bin = if_else(atb_empirico %in% c("Inadequado", 1), 1, 0),
+  )
+glimpse(df_comunitaria)
+
+
+modelo1 <- glm(
+  obito30d_bin ~ drc_bin + dialise_bin + atb_empirico_bin + resistencia_bin,
+  data = df_comunitaria,
+  family = binomial
+)
+summary(modelo1)
+
+OR_dialise = exp(2.7506)
+OR_dialise
+OR_drc = exp(1.5844)
+OR_drc
+OR_atb_empirico = exp(-2.7864)
+OR_atb_empirico
+OR_resistencia = exp(-0.3245)
+OR_resistencia
+
+df_comunitaria$agente <- factor(df_comunitaria$agente)
+
+modelo2 <- glm(
+  obito30d_bin ~ atb_empirico_bin + ecoli_bin,
+  data = df_comunitaria,
+  family = binomial
+)
+summary(modelo2)
+OR_ecoli = exp(-1.2956)
+OR_ecoli
+
+df_comunitaria$resistencia2
+
+df_comunitaria <- df_comunitaria %>%
+  mutate(
+    obito30d_bin = if_else(obito30d %in% c("Sim", 1), 1, 0),
+    drc_bin = if_else(drc %in% c("Não dialítico", 1), 1, 0),
+    dialise_bin = if_else(diálise_durante_internamento %in% c("Sim", 1), 1, 0),
+    atb_empirico_bin = if_else(atb_empirico %in% c("Adequado", 1), 1, 0),
+    ecoli_bin = if_else(agente == "E.coli", 1, 0)
+  )
+glimpse(df_comunitaria)
+df_comunitaria %>%
+  filter(obito30d_bin == 0) %>%
+  summarise(
+    media = mean(Idade, na.rm = TRUE),
+    IQR = IQR(Idade, na.rm = TRUE)
+  )
+
+glimpse(df_comunitaria)
+
+comorbidades_bar <- df_comunitaria %>% ## preparando dados de comorbidades para analise
+  transmute(
+    `Diabetes mellitus` = if_else(DM == "S", 1, 0),
+    `Chronic kidney disease` = if_else(drc %in% c("Não dialítico"), 1, 0),
+    `Neoplasm` = if_else(neoplasia == "Sólida", 1, 0),
+    `Cardiovascular disease` = if_else(DOENÇA_CARDIOVASCULAR == "S", 1, 0),
+    `Lung disease` = if_else(pneumopata == "S", 1, 0),
+    `Hepatopathy` = if_else(hepatopata == "S", 1, 0),
+    `Urinary Tract Abnormalities` = if_else(alt_TU == "S", 1, 0),
+    `Neurological Disease` = if_else(neurológico == "S", 1, 0),
+    `Immunosuppression` = if_else(Imunosupressão == "S", 1, 0)
+  ) %>%
+  as.data.frame()
+
+comorbidades_prev <- comorbidades_bar %>%
+  summarise(across(everything(), ~ mean(.x, na.rm = TRUE) * 100)) %>%
+  pivot_longer(
+    everything(),
+    names_to = "comorbidade",
+    values_to = "prevalencia"
+  )
+comorbidades_prev
+
+comorbidades_freq <- comorbidades_bar %>%
+  summarise(across(everything(), ~sum(.x, na.rm = TRUE))) %>%
+  pivot_longer(
+    everything(),
+    names_to = "Comorbidade",
+    values_to = "n"
+  ) %>%
+  mutate(
+    perc = round(100 * n / nrow(comorbidades_bar), 1),
+    `n (%)` = sprintf("%d (%.1f%%)", n, perc)
+  )
+
+tabela2 <- comorbidades_freq %>%
+  select(Comorbidade, `n (%)`) %>%
+  gt() %>%
+  tab_header(
+    title = md("**Perfil de Comorbidades da População Estudada**")
+  ) %>%
+  cols_label(
+    Comorbidade = md("**Comorbidade**"),
+    `n (%)` = md("**n (%)**")
+  )
+tabela2
+
+ggplot(comorbidades_prev, ## grafico de barras para comorbidades
+       aes(x = reorder(comorbidade, prevalencia),
+           y = prevalencia)) +
+  geom_col(fill = "#2C7FB8") +
+  geom_text(
+    aes(label = sprintf("%.1f%%", prevalencia)),
+    hjust = -0.1,
+    size = 4
+  ) +
+  coord_flip() +
+  labs(
+    x = NULL,
+    y = "Prevalência (%)",
+    title = "Prevalência de comorbidades na população estudada"
+  ) +
+  theme_minimal(base_size = 13) +
+  ylim(0, max(comorbidades_prev$prevalencia) + 10)
+
+colSums(comorbidades_bar, na.rm = TRUE)
+
+upset(## upset plot para visualização de comorbidades simultâneas
+  comorbidades_bar,
+  sets = colnames(comorbidades_bar),
+  order.by = "freq",
+  keep.order = TRUE
+)
+
+euler_data <- list( ## euler diagram para visualização de comorbidades simultâneas
+  "Diabetes mellitus" = which(df_comunitaria$DM == "S"),
+  "Chronic kidney disease" = which(df_comunitaria$drc == "Não dialítico"),
+  "Cardiovascular disease" = which(df_comunitaria$DOENÇA_CARDIOVASCULAR == "S"),
+  "Neurological Disease" = which(df_comunitaria$neurológico == "S"),
+  "Neoplasm" = which(df_comunitaria$neoplasia == "Sólida"),
+  "Lung disease" = which(df_comunitaria$pneumopata == "S"),
+  "Hepatopathy" = which(df_comunitaria$hepatopata == "S"),
+  "Urinary Tract Abnormalities" = which(df_comunitaria$alt_TU == "S"),
+  "Immunosuppression" = which(df_comunitaria$Imunosupressão == "S")
+)
+
+euler_data <- euler_data[sapply(euler_data, length) > 1]
+
+fit <- euler(euler_data)
+
+azuis_degrade <- c(
+  "#c6dbef",
+  "#9ecae1",
+  "#6baed6",
+  "#4292c6",
+  "#2171b5",
+  "#08519c",
+  "#08306b",
+  "#001959",
+  "#041a33"
+)
+
+plot(
+  fit,
+  fills = list(
+    fill = azuis_degrade[1:length(euler_data)],
+    alpha = 0.65
+  ),
+  edges = FALSE,
+  labels = TRUE
+)
+cor_spearman
+
+df_comunitaria$drc
